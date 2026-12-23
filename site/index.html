@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPL score predictor</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b); --surface: light-dark(#fff, #191919);
+  --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#666, #9c9c9c);
+  --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747);
+  --s1: light-dark(#257de0, #338ced); --s2: light-dark(#f47230, #e76624); --s3: light-dark(#00b894, #00a888);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+p { margin: 0 0 12px; max-width: 68ch; }
+.muted { color: var(--ink-2); }
+form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; margin: 24px 0; }
+label { display: block; font-size: 14px; color: var(--ink-2); }
+select, input { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+:disabled { opacity: .5; }
+section { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+.results section { margin: 0; }
+.results { margin-bottom: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; }
+.hero { font-size: 60px; font-weight: 600; line-height: 1.15; }
+.second { font-size: 30px; font-weight: 600; line-height: 1.3; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--ink-2); }
+.key { display: inline-block; width: 16px; height: 2px; margin-right: 6px; vertical-align: middle; }
+.plot { position: relative; margin-top: 8px; }
+svg { display: block; width: 100%; height: 280px; }
+svg text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 8px 10px; font-size: 13px; white-space: nowrap; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 16px 6px 0; border-bottom: 1px solid var(--grid); }
+th { font-weight: 500; color: var(--ink-2); }
+th:first-child, td:first-child { text-align: left; }
+summary { cursor: pointer; margin-top: 12px; }
+a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+<h1>IPL score predictor</h1>
+<p class="muted">Set up a match and see where the first innings is heading. Trained on <span id="count"></span> IPL matches up to <span id="through"></span>.</p>
+
+<form id="form">
+  <label>Batting first<select id="bat"></select></label>
+  <label>Chasing<select id="chase"></select></label>
+  <label>Ground<select id="venue"></select></label>
+  <label>Overs completed<select id="over"></select></label>
+  <label>Runs so far<input id="runs" type="number" min="0" max="400" step="1" value="88" inputmode="numeric"></label>
+  <label>Wickets lost<select id="wickets"></select></label>
+</form>
+
+<div class="results" aria-live="polite">
+  <section>
+    <h2>Projected first-innings total</h2>
+    <div class="hero" id="score"></div>
+    <p>Likely range: <strong id="range"></strong>. In backtests, 8 in 10 totals landed within the model’s range at this stage.</p>
+    <p class="muted" id="scoreNote"></p>
+  </section>
+  <section>
+    <h2>Before the match: who wins?</h2>
+    <div class="second" id="win"></div>
+    <p id="winOther"></p>
+    <p class="muted">Treat this as close to a coin flip. It uses only past results and home ground, not the score you entered, and it has not beaten a simple base rate since 2019.</p>
+  </section>
+</div>
+
+<section>
+  <h2>How far off is the projected total?</h2>
+  <p class="muted">Average miss in runs, by overs completed (from over 5). Each season from 2011 was predicted using only earlier seasons. Lower is better.</p>
+  <div class="legend" id="legend"></div>
+  <div class="plot" id="plot" tabindex="0" role="group" aria-label="Line chart of average miss by over. Use left and right arrow keys to read values; all values are in the table below."><svg id="chart" aria-hidden="true"></svg><div id="tip" hidden></div></div>
+  <details><summary>Show all overs as a table</summary><div class="scroll"><table id="maeTable"></table></div></details>
+</section>
+
+<section>
+  <h2>How good is the win prediction?</h2>
+  <p class="muted">Log loss scores the probabilities themselves; lower is better. The inputs were chosen using the first period, so the second is the fair test, and the model loses it.</p>
+  <div class="scroll"><table id="winTable"></table></div>
+</section>
+
+<p class="muted">Ball-by-ball data from <a href="https://cricsheet.org/">Cricsheet</a>, used under <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By 1.0</a>. The model does not know the players, pitch or weather.</p>
+</main>
+
+<script src="model.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fill = (id, values, chosen) => $(id).append(...values.map(v => new Option(v, v, false, v === chosen)));
+const pct = x => Math.round(x * 100) + "%";
+
+const teams = Object.keys(MODEL.teams), venues = Object.keys(MODEL.venues);
+fill("bat", teams, "Mumbai Indians");
+fill("chase", teams, "Chennai Super Kings");
+fill("venue", venues, "Wankhede Stadium, Mumbai");
+fill("over", [...Array(20).keys()], 10);
+fill("wickets", [...Array(10).keys()], 2);
+$("count").textContent = MODEL.matches.toLocaleString("en");
+$("through").textContent = new Date(MODEL.through).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+function predict() {
+  const bat = $("bat").value, chase = $("chase").value, venue = $("venue").value, over = +$("over").value;
+  // A team cannot play itself.
+  for (const o of $("chase").options) o.disabled = o.value === bat;
+  for (const o of $("bat").options) o.disabled = o.value === chase;
+  $("runs").disabled = $("wickets").disabled = over === 0;
+
+  const valid = over === 0 || ($("runs").value !== "" && $("runs").checkValidity());
+  if (!valid) {
+    $("score").textContent = $("range").textContent = "–";
+    $("scoreNote").textContent = "Enter runs as a whole number from 0 to 400.";
+  } else {
+    const runs = over ? +$("runs").value : 0, wickets = over ? +$("wickets").value : 0;
+    const m = MODEL.overs[over];
+    const left = [runs, wickets, MODEL.recent, MODEL.venues[venue]].reduce((sum, x, i) => sum + x * m.coef[i], m.intercept);
+    const total = extra => Math.round(runs + Math.max(0, left + extra));
+    $("score").textContent = total(0);
+    $("range").textContent = `${total(m.low)} to ${total(m.high)}`;
+    const effect = Math.round(MODEL.venues[venue]);
+    $("scoreNote").textContent = `Recent IPL first innings average ${Math.round(MODEL.recent)}. This ground runs ` +
+      (effect ? `about ${Math.abs(effect)} ${Math.abs(effect) === 1 ? "run" : "runs"} ${effect > 0 ? "higher" : "lower"} than average.` : "close to average.");
+  }
+
+  const a = MODEL.teams[bat], b = MODEL.teams[chase], w = MODEL.win;
+  const p = 1 / (1 + Math.exp(-(w.intercept + w.coef[0] * (a.elo - b.elo) / 100 + w.coef[1] * (a.home[venue] - b.home[venue]))));
+  const [top, other, q] = p >= .5 ? [bat, chase, p] : [chase, bat, 1 - p];
+  $("win").textContent = `${top} ${pct(q)}`;
+  $("winOther").textContent = `${other} ${100 - Math.round(q * 100)}%`;
+}
+$("form").addEventListener("input", predict);
+$("form").addEventListener("submit", e => e.preventDefault());
+predict();
+
+function table(id, head, rows) {
+  const add = (parent, tag, text) => { const el = document.createElement(tag); if (text != null) el.textContent = text; parent.append(el); return el; };
+  const h = add(add($(id), "thead"), "tr"); head.forEach(t => add(h, "th", t).scope = "col");
+  const body = add($(id), "tbody"); rows.forEach(r => { const tr = add(body, "tr"); r.forEach(c => add(tr, "td", c)); });
+}
+const mae = MODEL.backtest.score_mae;
+const series = [["model", "This model", "--s1"], ["average", "League-average finish", "--s2"], ["run_rate", "Current run rate", "--s3"]];
+table("maeTable", ["Overs completed", ...series.map(s => s[1])], mae.map(r => [r.over, ...series.map(s => r[s[0]]?.toFixed(1) ?? "n/a")]));
+table("winTable", ["Seasons", "Matches", "Model log loss", "Base-rate log loss", "Model picks right", "Always picking the chaser"],
+  MODEL.backtest.win.map(w => [w.label, w.n, w.log_loss.toFixed(3), w.log_loss_base.toFixed(3), pct(w.accuracy), pct(w.chaser_accuracy)]));
+
+for (const [, name, color] of series) {
+  const item = document.createElement("span"), key = document.createElement("span");
+  key.className = "key"; key.style.background = `var(${color})`; item.append(key, name); $("legend").append(item);
+}
+const points = mae.slice(5), H = 280, L = 32, R = 12, T = 10, B = 40, MAX = 35;
+let W, active = null;
+const x = over => L + (over - 5) / 14 * (W - L - R), y = v => T + (1 - v / MAX) * (H - T - B);
+function svg(tag, attrs, text) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  if (text != null) el.textContent = text;
+  $("chart").append(el);
+}
+function draw() {
+  W = $("plot").clientWidth;
+  $("chart").replaceChildren(); $("chart").setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const v of [0, 10, 20, 30]) {
+    svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), style: `stroke:var(${v ? "--grid" : "--axis"})` });
+    svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, v);
+  }
+  for (const over of [5, 10, 15, 19]) svg("text", { x: x(over), y: H - B + 18, "text-anchor": "middle" }, over);
+  svg("text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, "Overs completed");
+  if (active !== null) svg("line", { x1: x(active), x2: x(active), y1: T, y2: H - B, style: "stroke:var(--axis)" });
+  for (const [key, , color] of [...series].reverse()) {
+    svg("polyline", { points: points.map(r => `${x(r.over)},${y(r[key])}`).join(" "), style: `fill:none;stroke:var(${color});stroke-width:2;stroke-linejoin:round;stroke-linecap:round` });
+    if (active !== null) svg("circle", { cx: x(active), cy: y(mae[active][key]), r: 4, style: `fill:var(${color});stroke:var(--surface);stroke-width:2` });
+  }
+  $("tip").hidden = active === null;
+  if (active === null) return;
+  $("tip").replaceChildren(`After over ${active}`, ...series.map(([key, name, color]) => {
+    const row = document.createElement("div"), k = document.createElement("span"), v = document.createElement("strong");
+    k.className = "key"; k.style.background = `var(${color})`; v.textContent = mae[active][key].toFixed(1);
+    row.append(k, v, ` ${name}`); return row;
+  }));
+  const w = $("tip").offsetWidth, px = x(active);
+  $("tip").style.left = Math.max(0, px + 12 + w > W ? px - 12 - w : px + 12) + "px";
+}
+const show = over => { active = over; draw(); };
+$("plot").addEventListener("pointermove", e => show(Math.min(19, Math.max(5, Math.round(5 + (e.clientX - $("plot").getBoundingClientRect().left - L) / (W - L - R) * 14)))));
+$("plot").addEventListener("pointerleave", () => show(null));
+$("plot").addEventListener("focus", () => show(active ?? 10));
+$("plot").addEventListener("blur", () => show(null));
+$("plot").addEventListener("keydown", e => {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (step) { e.preventDefault(); show(Math.min(19, Math.max(5, (active ?? 10) + step))); }
+});
+new ResizeObserver(draw).observe($("plot"));
+</script>
+</body>
+</html>
