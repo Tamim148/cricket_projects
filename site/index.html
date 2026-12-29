@@ -4,48 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IPL score predictor</title>
-<style>
-:root {
-  color-scheme: light dark;
-  --page: light-dark(#f9f9f9, #0b0b0b); --surface: light-dark(#fff, #191919);
-  --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#666, #9c9c9c);
-  --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747);
-  --s1: light-dark(#257de0, #338ced); --s2: light-dark(#f47230, #e76624); --s3: light-dark(#00b894, #00a888);
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px; }
-h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; }
-h2 { font-size: 18px; margin: 0 0 4px; }
-p { margin: 0 0 12px; max-width: 68ch; }
-.muted { color: var(--ink-2); }
-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; margin: 24px 0; }
-label { display: block; font-size: 14px; color: var(--ink-2); }
-select, input { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; }
-:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
-:disabled { opacity: .5; }
-section { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
-.results section { margin: 0; }
-.results { margin-bottom: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; }
-.hero { font-size: 60px; font-weight: 600; line-height: 1.15; }
-.second { font-size: 30px; font-weight: 600; line-height: 1.3; }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--ink-2); }
-.key { display: inline-block; width: 16px; height: 2px; margin-right: 6px; vertical-align: middle; }
-.plot { position: relative; margin-top: 8px; }
-svg { display: block; width: 100%; height: 280px; }
-svg text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-#tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 8px 10px; font-size: 13px; white-space: nowrap; }
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
-th, td { text-align: right; padding: 6px 16px 6px 0; border-bottom: 1px solid var(--grid); }
-th { font-weight: 500; color: var(--ink-2); }
-th:first-child, td:first-child { text-align: left; }
-summary { cursor: pointer; margin-top: 12px; }
-a { color: inherit; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
+<nav aria-label="Projects"><a href="index.html" aria-current="page">Score predictor</a><a href="chase.html">Chase win chance</a></nav>
 <h1>IPL score predictor</h1>
 <p class="muted">Set up a match and see where the first innings is heading. Trained on <span id="count"></span> IPL matches up to <span id="through"></span>.</p>
 
@@ -77,7 +40,7 @@ a { color: inherit; }
   <h2>How far off is the projected total?</h2>
   <p class="muted">Average miss in runs, by overs completed (from over 5). Each season from 2011 was predicted using only earlier seasons. Lower is better.</p>
   <div class="legend" id="legend"></div>
-  <div class="plot" id="plot" tabindex="0" role="group" aria-label="Line chart of average miss by over. Use left and right arrow keys to read values; all values are in the table below."><svg id="chart" aria-hidden="true"></svg><div id="tip" hidden></div></div>
+  <div class="plot" id="plot" tabindex="0" role="group" aria-label="Line chart of average miss by over. Use left and right arrow keys to read values; all values are in the table below."><svg id="chart" aria-hidden="true"></svg><div id="tip" class="tip" hidden></div></div>
   <details><summary>Show all overs as a table</summary><div class="scroll"><table id="maeTable"></table></div></details>
 </section>
 

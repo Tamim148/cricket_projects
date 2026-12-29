@@ -4,6 +4,7 @@ import copy
 import numpy as np
 
 import predictor as p
+from cricket_data import load, parse
 
 
 def ball(runs, **extra):
@@ -11,7 +12,7 @@ def ball(runs, **extra):
 
 
 def test_parse():
-    m = p.parse({
+    m = parse({
         "info": {"dates": ["2008-04-18"], "event": {}, "venue": "Feroz Shah Kotla, Delhi",
                  "teams": ["Delhi Daredevils", "Kings XI Punjab"],
                  "outcome": {"result": "tie", "eliminator": "Kings XI Punjab"}},
@@ -49,7 +50,7 @@ def test_exported_coefficients(matches):
 
 
 if __name__ == "__main__":
-    matches = p.load()
+    matches = load()
     test_parse()
     test_no_future_leakage(matches)
     test_exported_coefficients(matches)

@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPL chase win chance</title>
+<link rel="stylesheet" href="style.css">
+<style>
+:root { --lose: light-dark(#ec4647, #eb6263); --mid: light-dark(#efefef, #383838); }
+.bars { width: 100%; }
+.bars td { padding-right: 12px; }
+.bars td:nth-child(2) { width: 40%; text-align: left; }
+.bar { display: block; height: 12px; min-width: 1px; background: var(--s1); border-radius: 0 4px 4px 0; }
+#map { display: block; width: 100%; height: 320px; cursor: crosshair; touch-action: pan-y; }
+.mapbox { position: relative; margin-top: 12px; padding: 0 0 40px 44px; }
+.mapbox span { position: absolute; font-size: 12px; color: var(--ink-2); }
+.dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--ink); border: 2px solid var(--surface); pointer-events: none; }
+.ramp { display: inline-block; width: 160px; height: 12px; border-radius: 3px; vertical-align: middle; margin: 0 8px; background: linear-gradient(to right, var(--lose), var(--mid), var(--s1)); }
+input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--s1); }
+#ballText { min-height: 3em; }
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Projects"><a href="index.html">Score predictor</a><a href="chase.html" aria-current="page">Chase win chance</a></nav>
+<h1>Can they still chase it?</h1>
+<p class="muted">Win chances for any point in an IPL chase, learned from <span id="count"></span> balls in <span id="matches"></span> chases up to <span id="through"></span>.</p>
+
+<form id="form">
+  <label>Runs needed<input id="needed" type="number" min="1" max="300" step="1" value="60" inputmode="numeric" required></label>
+  <label>Balls left<input id="left" type="number" min="1" max="120" step="1" value="30" inputmode="numeric" required></label>
+  <label>Wickets lost<select id="lost"></select></label>
+</form>
+
+<div class="results">
+  <section aria-live="polite">
+    <h2>Chasing side’s win chance</h2>
+    <div class="hero" id="chance"></div>
+    <p id="rate"></p>
+    <p class="muted">Based on how IPL teams in general have done. It does not know who is batting or bowling.</p>
+  </section>
+  <section>
+    <h2>What the next ball could do</h2>
+    <div class="scroll"><table class="bars" id="next"></table></div>
+  </section>
+</div>
+
+<section>
+  <h2>Every situation at once</h2>
+  <p class="muted">Each point is one situation with <strong id="mapLost"></strong>. Click anywhere to load it above. The dot is where you are now.</p>
+  <div class="legend"><span>Defending side wins<i class="ramp"></i>Chasing side wins</span></div>
+  <div class="mapbox">
+    <canvas id="map" width="120" height="240" role="img" aria-label="Map of win chance by balls left and runs needed. Use the form above to read any value."></canvas>
+    <div class="dot" id="dot"></div><div class="tip" id="mapTip" hidden></div>
+    <span style="left:0;top:0">240</span><span style="left:0;top:150px">120</span><span style="left:0;top:300px">0 runs</span>
+    <span style="left:44px;top:326px">120 balls left</span><span style="right:0;top:326px">1 ball left</span>
+  </div>
+</section>
+
+<section>
+  <h2>Replay a great escape</h2>
+  <p class="muted">The 100 matches since 2011 whose winner came closest to losing. Each forecast comes from a model trained only on earlier seasons, so it had never seen the match.</p>
+  <label>Match<select id="match"></select></label>
+  <p id="matchText" style="margin-top:12px"></p>
+  <div class="plot" id="plot"><svg id="chart" aria-hidden="true"></svg></div>
+  <label>Move through the chase<input id="ball" type="range" min="0" value="0"></label>
+  <p id="ballText" aria-live="polite" style="margin-top:8px"></p>
+</section>
+
+<section>
+  <h2>Can you trust the percentages?</h2>
+  <p class="muted">Seasons 2019 onwards; the design was chosen using earlier ones. If the model says 70%, the chasing side should win about 70% of the time, which puts the dot on the dashed line.</p>
+  <div class="plot" id="calPlot"><svg id="cal" aria-hidden="true"></svg><div class="tip" id="calTip" hidden></div></div>
+  <details><summary>Show as a table</summary><div class="scroll"><table id="calTable"></table></div></details>
+  <h2 style="margin-top:24px">Against simpler methods</h2>
+  <p class="muted">Log loss, averaged over matches; lower is better. <span id="halfway"></span></p>
+  <div class="scroll"><table id="lossTable"></table></div>
+</section>
+
+<p class="muted">Ball-by-ball data from <a href="https://cricsheet.org/">Cricsheet</a>, used under <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By 1.0</a>. Matches shortened by rain are left out.</p>
+</main>
+
+<script src="chase-core.js"></script>
+<script src="chase-model.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const pct = p => p > 0 && p < .01 ? "<1%" : p < 1 && p > .99 ? ">99%" : Math.round(p * 100) + "%";
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const day = d => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const win = solveChase(CHASE);
+const chanceAt = (left, lost, needed) => winChance(CHASE, win, left, lost, needed);
+
+$("count").textContent = CHASE.balls.toLocaleString("en");
+$("matches").textContent = CHASE.matches.toLocaleString("en");
+$("through").textContent = day(CHASE.through);
+$("lost").append(...[...Array(10).keys()].map(n => new Option(n, n, false, n === 5)));
+
+function table(id, head, rows) {
+  const add = (parent, tag, content) => { const el = document.createElement(tag); if (content != null) el.append(content); parent.append(el); return el; };
+  $(id).replaceChildren();
+  const h = add(add($(id), "thead"), "tr"); head.forEach(t => add(h, "th", t).scope = "col");
+  const body = add($(id), "tbody"); rows.forEach(r => { const tr = add(body, "tr"); r.forEach(c => add(tr, "td", c)); });
+}
+function svg(parent, tag, attrs, text) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  if (text != null) el.textContent = text;
+  parent.append(el); return el;
+}
+
+// ---- Calculator ----
+const MAP_RUNS = 240;
+function state() { return [+$("left").value, +$("lost").value, +$("needed").value]; }
+function calculate() {
+  if (!$("form").checkValidity()) {
+    $("chance").textContent = "–";
+    $("rate").textContent = "Enter whole numbers: 1 to 300 runs and 1 to 120 balls.";
+    $("next").replaceChildren(); $("dot").hidden = true;
+    return;
+  }
+  const [left, lost, needed] = state(), now = chanceAt(left, lost, needed);
+  $("chance").textContent = pct(now);
+  $("rate").textContent = `${plural(needed, "run")} from ${plural(left, "ball")}, ${(needed / left * 6).toFixed(1)} an over, ${plural(lost, "wicket")} down.`;
+  const p = nextBall(CHASE, left, lost, needed), widest = Math.max(...p);
+  table("next", ["Next ball", "How likely", "", "Win chance after"], CHASE.outcomes.map(([label, runs, out, usesBall], k) => {
+    const bar = document.createElement("span"); bar.className = "bar"; bar.style.width = p[k] / widest * 100 + "%";
+    return [label, bar, pct(p[k]), pct(chanceAt(usesBall ? left - 1 : left, lost + out, Math.max(needed - runs, 0)))];
+  }));
+  drawMap(lost);
+  $("dot").hidden = needed > MAP_RUNS;
+  $("dot").style.left = `calc(44px + (100% - 44px) * ${(120.5 - left) / 120})`;
+  $("dot").style.top = 320 * (1 - (needed - .5) / MAP_RUNS) + "px";
+}
+$("form").addEventListener("input", calculate);
+$("form").addEventListener("submit", e => e.preventDefault());
+
+// ---- Map of every situation ----
+const dark = matchMedia("(prefers-color-scheme: dark)");
+let mapDrawn = null;
+function drawMap(lost) {
+  $("mapLost").textContent = `${plural(lost, "wicket")} down`;
+  if (mapDrawn === lost + "" + dark.matches) return;
+  mapDrawn = lost + "" + dark.matches;
+  const [lose, mid, gain] = dark.matches ? [[235, 98, 99], [56, 56, 56], [51, 140, 237]] : [[236, 70, 71], [239, 239, 239], [37, 125, 224]];
+  const ctx = $("map").getContext("2d"), image = ctx.createImageData(120, MAP_RUNS);
+  for (let row = 0; row < MAP_RUNS; row++) for (let col = 0; col < 120; col++) {
+    const p = chanceAt(120 - col, lost, MAP_RUNS - row), side = p < .5 ? lose : gain, mix = Math.abs(p - .5) * 2, at = (row * 120 + col) * 4;
+    for (let c = 0; c < 3; c++) image.data[at + c] = mid[c] + (side[c] - mid[c]) * mix;
+    image.data[at + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+dark.addEventListener("change", calculate);
+function mapState(e) {
+  const box = $("map").getBoundingClientRect(), clamp = (v, max) => Math.min(max, Math.max(1, v));
+  return [clamp(120 - Math.floor((e.clientX - box.left) / box.width * 120), 120), clamp(MAP_RUNS - Math.floor((e.clientY - box.top) / box.height * MAP_RUNS), MAP_RUNS), box];
+}
+$("map").addEventListener("pointermove", e => {
+  const [left, needed, box] = mapState(e), tip = $("mapTip"), strong = document.createElement("strong");
+  strong.textContent = pct(chanceAt(left, +$("lost").value, needed));
+  tip.replaceChildren(strong, ` needing ${needed} from ${plural(left, "ball")}`); tip.hidden = false;
+  const x = e.clientX - box.left + 44;
+  tip.style.left = Math.max(0, x + 14 + tip.offsetWidth > box.width + 44 ? x - 14 - tip.offsetWidth : x + 14) + "px";
+  tip.style.top = Math.max(0, e.clientY - box.top - 40) + "px";
+});
+$("map").addEventListener("pointerleave", () => $("mapTip").hidden = true);
+$("map").addEventListener("click", e => { const [left, needed] = mapState(e); $("left").value = left; $("needed").value = needed; calculate(); });
+
+// ---- Replay ----
+CHASE.replays.forEach((m, i) => $("match").append(new Option(`${m.date.slice(0, 4)}: ${m.chased ? m.chase : m.bat} beat ${m.chased ? m.bat : m.chase} from ${pct(m.lowest)}`, i)));
+// Open on the most famous one if it is in the list, otherwise the biggest escape.
+$("match").value = Math.max(0, CHASE.replays.findIndex(m => m.date === "2023-04-09" && m.chase === "Kolkata Knight Riders"));
+let match, chances;                                   // chances[i] = before ball i; the last entry is the result
+function pickMatch() {
+  match = CHASE.replays[+$("match").value];
+  chances = [...match.balls.map(b => b[9]), match.chased ? 1 : 0];
+  $("matchText").textContent = `${match.chase} chasing ${match.score + 1} against ${match.bat}. ${match.venue}, ${day(match.date)}.`;
+  $("ball").max = match.balls.length;
+  // Start at the winner's lowest point, where the story is.
+  $("ball").value = chances.indexOf(match.chased ? Math.min(...chances) : Math.max(...chances));
+  showBall();
+}
+function showBall() {
+  const at = +$("ball").value, done = at === match.balls.length, was = match.balls[Math.max(at - 1, 0)];
+  let text;
+  if (at === 0) text = `Before the first ball: ${match.chase} ${pct(chances[0])}.`;
+  else {
+    const [over, , needed, lost, runs, wickets, legal, batter, bowler] = was;
+    const what = [wickets ? "wicket" : "", !legal ? "extra" : "", runs || !wickets ? plural(runs, "run") : ""].filter(Boolean).join(", ");
+    const change = Math.round((chances[at] - chances[at - 1]) * 100);
+    const after = done ? (match.chased ? "Chase complete" : `${match.chase} fall short`) : `${plural(needed - runs, "run")} needed from ${plural(match.balls[at][1], "ball")}, ${lost + wickets} down`;
+    text = `Over ${over + 1}, ${match.names[bowler]} to ${match.names[batter]}: ${what}. ${after}. ${match.chase} ${pct(chances[at])} (${change > 0 ? "+" : change < 0 ? "−" : "±"}${Math.abs(change)} points).`;
+  }
+  $("ballText").textContent = text; $("ball").setAttribute("aria-valuetext", text);
+  drawReplay(at);
+}
+const H = 260, L = 44, RIGHT = 14, T = 10, B = 40;
+const chanceY = p => T + (1 - p) * (H - T - B);
+let replayX;
+function axes(el, W, height, yLabel) {
+  el.replaceChildren(); el.setAttribute("viewBox", `0 0 ${W} ${height}`); el.style.height = height + "px";
+  for (const v of [0, .5, 1]) {
+    svg(el, "line", { x1: L, x2: W - RIGHT, y1: yLabel(v), y2: yLabel(v), style: `stroke:var(${v ? "--grid" : "--axis"})` });
+    svg(el, "text", { x: L - 8, y: yLabel(v) + 4, "text-anchor": "end" }, v * 100 + "%");
+  }
+}
+function drawReplay(at) {
+  const el = $("chart"), W = $("plot").clientWidth, n = match.balls.length;
+  replayX = i => L + i / n * (W - L - RIGHT);
+  axes(el, W, H, chanceY);
+  match.balls.forEach((b, i) => {
+    if (b[0] % 5 === 0 && (i === 0 || match.balls[i - 1][0] !== b[0])) svg(el, "text", { x: replayX(i), y: H - B + 18, "text-anchor": i ? "middle" : "start" }, b[0] ? `${b[0]} overs` : "Start");
+    if (b[5]) svg(el, "circle", { cx: replayX(i + 1), cy: chanceY(chances[i + 1]), r: 4, style: "fill:var(--s2);stroke:var(--surface);stroke-width:2", class: "wicket" });
+  });
+  const line = svg(el, "polyline", { points: chances.map((p, i) => `${replayX(i)},${chanceY(p)}`).join(" "), style: "fill:none;stroke:var(--s1);stroke-width:2;stroke-linejoin:round" });
+  el.insertBefore(line, el.querySelector(".wicket"));
+  svg(el, "line", { x1: replayX(at), x2: replayX(at), y1: T, y2: H - B, style: "stroke:var(--axis)" });
+  svg(el, "circle", { cx: replayX(at), cy: chanceY(chances[at]), r: 6, style: "fill:var(--s1);stroke:var(--surface);stroke-width:2" });
+  svg(el, "circle", { cx: L + 5, cy: H - 9, r: 4, style: "fill:var(--s2)" });
+  svg(el, "text", { x: L + 15, y: H - 4 }, `Wicket. Line: ${match.chase} win chance.`);
+}
+$("match").addEventListener("input", pickMatch);
+$("ball").addEventListener("input", showBall);
+$("plot").addEventListener("pointermove", e => {
+  const x = e.clientX - $("plot").getBoundingClientRect().left, n = match.balls.length;
+  $("ball").value = Math.round((x - L) / ($("plot").clientWidth - L - RIGHT) * n); showBall();
+});
+
+// ---- Backtest ----
+const back = CHASE.backtest;
+table("calTable", ["Model said", "Chasing side won", "Balls"], back.calibration.map(c => [pct(c.said), pct(c.happened), c.balls.toLocaleString("en")]));
+table("lossTable", ["Seasons", "Matches", "This model", "Before calibration", "Simple logistic regression", "Base rate"],
+  back.loss.map(r => [r.label, r.matches, ...["model", "raw", "simple", "base"].map(k => r[k].toFixed(3))]));
+$("halfway").textContent = `After 10 overs, the side the model favoured went on to win ${pct(back.halfway.right)} of ${back.halfway.matches} matches since 2019. Always picking the chasing side gets ${pct(back.halfway.chaser)}.`;
+function drawCalibration() {
+  const el = $("cal"), W = Math.min($("calPlot").clientWidth, 460), x = p => L + p * (W - L - RIGHT), h = 320, y = p => T + (1 - p) * (h - T - B);
+  axes(el, W, h, y); el.style.width = W + "px";
+  for (const v of [0, .5, 1]) svg(el, "text", { x: x(v), y: h - B + 18, "text-anchor": v === 1 ? "end" : "middle" }, v * 100 + "%");
+  svg(el, "text", { x: (L + W) / 2, y: h - 4, "text-anchor": "middle" }, "Model said (height: how often they won)");
+  svg(el, "line", { x1: x(0), y1: y(0), x2: x(1), y2: y(1), style: "stroke:var(--ink-2);stroke-width:1.5;stroke-dasharray:6 4" });
+  for (const c of back.calibration) {
+    svg(el, "circle", { cx: x(c.said), cy: y(c.happened), r: 5, style: "fill:var(--s1);stroke:var(--surface);stroke-width:2" });
+    const hit = svg(el, "circle", { cx: x(c.said), cy: y(c.happened), r: 14, style: "fill:transparent" });
+    hit.addEventListener("pointerenter", () => {
+      $("calTip").textContent = `Said ${pct(c.said)}, happened ${pct(c.happened)}`; $("calTip").hidden = false;
+      $("calTip").style.left = Math.max(0, Math.min(x(c.said) + 14, W - $("calTip").offsetWidth)) + "px"; $("calTip").style.top = Math.max(0, y(c.happened) - 46) + "px";
+    });
+    hit.addEventListener("pointerleave", () => $("calTip").hidden = true);
+  }
+}
+calculate(); pickMatch();
+new ResizeObserver(() => { drawReplay(+$("ball").value); drawCalibration(); }).observe($("plot"));
+</script>
+</body>
+</html>
