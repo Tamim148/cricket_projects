@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beat the model: fantasy cricket</title>
+<link rel="stylesheet" href="style.css">
+<style>
+button { padding: 9px 16px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; cursor: pointer; }
+button.main { background: light-dark(#1b64be, #2370cd); border-color: transparent; color: #fff; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.row label { flex: 1 1 220px; }
+.status { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 12px 0; border-bottom: 1px solid var(--axis); }
+.status p { margin: 0; }
+#players { width: 100%; }
+#players th, #players td { padding: 4px 10px 4px 0; }
+#players th:nth-child(2), #players td:nth-child(2), #players .role { text-align: left; }
+#players label { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--ink); cursor: pointer; }
+#players input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--s1); }
+#players .role { padding-top: 16px; font-weight: 600; color: var(--ink); }
+.scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 12px 0; }
+.scores .second { display: block; }
+.bars { width: 100%; }
+.bars td:nth-child(2) { width: 50%; text-align: left; }
+.bar { display: block; height: 14px; background: var(--s1); border-radius: 0 4px 4px 0; }
+.bar.other { background: var(--axis); }
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Projects"><a href="index.html">Score predictor</a><a href="chase.html">Chase win chance</a><a href="fantasy.html" aria-current="page">Fantasy team picker</a></nav>
+<h1>Can you pick a better team than the model?</h1>
+<p class="muted">Choose 11 players from a real IPL match using only what was known before it started. Then see how you did against the model, and against the best team possible.</p>
+
+<section>
+  <div class="row">
+    <label>Match<select id="game"></select></label>
+    <button type="button" id="another">Another match</button>
+    <button type="button" id="copy">Start from the model’s team</button>
+  </div>
+  <div class="status">
+    <p><strong id="count"></strong></p>
+    <p class="muted" id="problem" aria-live="polite"></p>
+  </div>
+  <div class="scroll"><table id="players"></table></div>
+  <div class="row" style="margin-top:16px">
+    <label>Captain (double points)<select id="captain"></select></label>
+    <label>Vice-captain (1.5 times)<select id="vice"></select></label>
+    <button type="button" id="play" class="main">See the result</button>
+  </div>
+</section>
+
+<section id="result" tabindex="-1" hidden>
+  <h2 id="verdict"></h2>
+  <div class="scores">
+    <div><span class="muted">You</span><span class="second" id="you"></span></div>
+    <div><span class="muted">Model</span><span class="second" id="model"></span></div>
+    <div><span class="muted">Best possible</span><span class="second" id="perfect"></span></div>
+  </div>
+  <p class="muted" id="tally"></p>
+  <div class="scroll"><table id="points"></table></div>
+</section>
+
+<section>
+  <h2>Does the model really help?</h2>
+  <p class="muted">Average team points over <span id="tested"></span> matches since 2019. Each season was predicted using only earlier ones.</p>
+  <div class="scroll"><table class="bars" id="strategies"></table></div>
+  <p style="margin-top:12px">One player’s score in one match is mostly luck, so the edge is small: the model beat a team of the most expensive players in <span id="beats"></span> of matches. Most of the gain comes from the optimiser. Predictions from recent form alone do almost as well as the trained model.</p>
+</section>
+
+<section>
+  <h2>The rules</h2>
+  <p>11 players within 100 credits, at most 7 from one team, and 1 to 8 in each role. Scoring follows <a href="https://dream11.com/games/how-to-play">Dream11’s published T20 points</a>: 1 a run, 4 more for a four, 6 more for a six, 30 a wicket, 8 a catch, 1 a dot ball, and bonuses for milestones, economy and strike rate.</p>
+  <p class="muted">Prices are ours, set from each player’s record before the match. Roles are worked out from what players have done across their careers. This is a free learning project with no prizes or betting, and it is not connected to Dream11.</p>
+  <p class="muted">The player list shows everyone who took part, including impact substitutes, who would not be certain before a real match.</p>
+</section>
+
+<p class="muted">Ball-by-ball data from <a href="https://cricsheet.org/">Cricsheet</a>, used under <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By 1.0</a>. Matches up to <span id="through"></span>.</p>
+</main>
+
+<script src="fantasy-model.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const day = d => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const ROLES = { WK: "Wicketkeepers", BAT: "Batters", AR: "All-rounders", BOWL: "Bowlers" };
+const SHORT = { "Chennai Super Kings": "CSK", "Delhi Capitals": "DC", "Gujarat Titans": "GT", "Kolkata Knight Riders": "KKR", "Lucknow Super Giants": "LSG",
+  "Mumbai Indians": "MI", "Punjab Kings": "PBKS", "Rajasthan Royals": "RR", "Royal Challengers Bengaluru": "RCB", "Sunrisers Hyderabad": "SRH" };
+const RULES = FANTASY.rules;
+let game, players, picked;                            // picked holds positions in players
+const record = { you: 0, model: 0, level: 0 }, played = new Set();
+
+function add(parent, tag, content) {
+  const el = document.createElement(tag);
+  if (content != null) el.append(content);
+  parent.append(el); return el;
+}
+function headings(table, names) {
+  table.replaceChildren();
+  const row = add(add(table, "thead"), "tr"); names.forEach(n => add(row, "th", n).scope = "col");
+  return add(table, "tbody");
+}
+
+FANTASY.games.forEach((g, i) => $("game").append(new Option(`${day(g.date)}: ${g.teams[0]} v ${g.teams[1]}`, i)));
+
+function openGame() {
+  game = FANTASY.games[+$("game").value];
+  players = game.players.map(([name, team, role, price, career, form, predicted, points]) => ({ name, team: game.teams[team], role, price, career, form, predicted, points }));
+  picked = new Set();
+  $("result").hidden = true;
+  const body = headings($("players"), ["Player", "Team", "Price", "Usual points", "Recent form"]);
+  for (const role in ROLES) {
+    const group = players.map((p, i) => i).filter(i => players[i].role === role).sort((a, b) => players[b].price - players[a].price || players[b].form - players[a].form);
+    if (!group.length) continue;
+    const head = add(add(body, "tr"), "th", ROLES[role]); head.colSpan = 5; head.scope = "colgroup"; head.className = "role";
+    for (const i of group) {
+      const p = players[i], row = add(body, "tr"), label = add(add(row, "td"), "label"), box = add(label, "input");
+      box.type = "checkbox"; box.value = i; label.append(p.name);
+      for (const value of [SHORT[p.team] ?? p.team, p.price.toFixed(1), p.career, p.form]) add(row, "td", String(value));
+    }
+  }
+  refresh();
+}
+
+// Everything wrong with the current team, in words. Empty means it can play.
+function problems() {
+  const team = [...picked].map(i => players[i]), list = [], count = key => team.reduce((n, p) => ({ ...n, [p[key]]: (n[p[key]] || 0) + 1 }), {});
+  const spent = team.reduce((sum, p) => sum + p.price, 0), byTeam = count("team"), byRole = count("role");
+  if (spent > RULES.budget) list.push(`You are ${(spent - RULES.budget).toFixed(1)} credits over budget.`);
+  for (const t in byTeam) if (byTeam[t] > RULES.from_one_team) list.push(`Pick at most ${RULES.from_one_team} from ${t}.`);
+  for (const r in ROLES) {
+    if (byRole[r] > RULES.from_one_role) list.push(`Pick at most ${RULES.from_one_role} ${ROLES[r].toLowerCase()}.`);
+  }
+  // Only mention an empty role once the places left are running out.
+  const empty = Object.keys(ROLES).filter(r => !byRole[r] && players.some(p => p.role === r));
+  if (empty.length >= RULES.players - team.length) for (const r of empty) list.push(`You need at least 1 from ${ROLES[r].toLowerCase()}.`);
+  if (team.length < RULES.players) list.push(`Pick ${RULES.players - team.length} more.`);
+  if (team.length > RULES.players) list.push(`Drop ${team.length - RULES.players}.`);
+  if (team.length === RULES.players && $("captain").value === $("vice").value) list.push("Choose two different players as captain and vice-captain.");
+  return { list, spent };
+}
+function refresh() {
+  for (const box of $("players").querySelectorAll("input")) box.checked = picked.has(+box.value);
+  const order = [...picked].sort((a, b) => players[b].form - players[a].form);
+  [["captain", 0], ["vice", 1]].forEach(([id, place]) => {
+    const old = $(id).value, keep = old !== "" && picked.has(+old);
+    $(id).replaceChildren(...order.map(i => new Option(players[i].name, i)));
+    if (keep) $(id).value = old; else if (order[place] != null) $(id).value = order[place];
+  });
+  check();
+}
+function check() {
+  const { list, spent } = problems();
+  $("count").textContent = `${picked.size} of ${RULES.players} picked, ${(RULES.budget - spent).toFixed(1)} credits left`;
+  $("problem").textContent = list.length ? list.join(" ") : "Your team is ready.";
+  $("play").disabled = list.length > 0;
+}
+const total = ([team, captain, vice]) => team.reduce((sum, i) => sum + players[i].points, 0)
+  + (RULES.captain - 1) * players[captain].points + (RULES.vice - 1) * players[vice].points;
+
+function play() {
+  const yours = [[...picked], +$("captain").value, +$("vice").value], you = total(yours), model = total(game.model);
+  const gap = Math.abs(you - model), id = $("game").value;
+  $("verdict").textContent = you > model ? `You beat the model by ${gap} points` : you < model ? `The model beat you by ${gap} points` : "You and the model finished level";
+  $("you").textContent = you; $("model").textContent = model; $("perfect").textContent = total(game.perfect);
+  // Only the first try at a match counts, because after that you have seen the points.
+  if (!played.has(id)) { played.add(id); record[you > model ? "you" : you < model ? "model" : "level"]++; }
+  $("tally").textContent = `First tries so far: you ${record.you}, model ${record.model}${record.level ? `, level ${record.level}` : ""}.`;
+  const body = headings($("points"), ["Player", "Real points", "Predicted", "You", "Model", "Best possible"]);
+  const mark = ([team, captain, vice], i) => i === captain ? "Captain" : i === vice ? "Vice" : team.includes(i) ? "Yes" : "";
+  players.map((p, i) => i).sort((a, b) => players[b].points - players[a].points).forEach(i => {
+    const row = add(body, "tr");
+    for (const cell of [players[i].name, players[i].points, Math.round(players[i].predicted), mark(yours, i), mark(game.model, i), mark(game.perfect, i)]) add(row, "td", String(cell));
+  });
+  $("result").hidden = false; $("result").focus({ preventScroll: true });
+  $("result").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+$("game").addEventListener("input", openGame);
+$("another").addEventListener("click", () => {
+  const n = FANTASY.games.length;                     // any match except the one already open
+  $("game").value = (+$("game").value + 1 + Math.floor(Math.random() * (n - 1))) % n; openGame();
+});
+$("copy").addEventListener("click", () => { picked = new Set(game.model[0]); refresh(); $("captain").value = game.model[1]; $("vice").value = game.model[2]; check(); });
+$("players").addEventListener("change", e => { const i = +e.target.value; e.target.checked ? picked.add(i) : picked.delete(i); refresh(); });
+$("captain").addEventListener("change", check); $("vice").addEventListener("change", check);
+$("play").addEventListener("click", play);
+
+const recent = FANTASY.backtest[1];
+$("tested").textContent = recent.matches; $("beats").textContent = Math.round(recent.beats_stars * 100) + "%"; $("through").textContent = day(FANTASY.through);
+const bars = headings($("strategies"), ["How the team was picked", "", "Points"]);
+for (const [key, name] of [["perfect", "Best possible, knowing the result"], ["model", "This model"], ["form", "Recent form, with the optimiser"], ["greedy", "This model, without the optimiser"], ["stars", "Most expensive players"], ["random", "Random legal team"]]) {
+  const row = add(bars, "tr"), bar = document.createElement("span");
+  bar.className = key === "model" ? "bar" : "bar other"; bar.style.width = recent[key] / recent.perfect * 100 + "%";
+  add(row, "td", name); add(row, "td", bar); add(row, "td", String(Math.round(recent[key])));
+}
+openGame();
+</script>
+</body>
+</html>

@@ -90,12 +90,22 @@ def parse(match):
     }
 
 
-def load(refresh=False):
+def raw_matches(refresh=False):
+    """Every match file, untouched, for projects that need more than parse() keeps."""
     if refresh or not ZIP.exists():
         ZIP.parent.mkdir(exist_ok=True)
         part = ZIP.with_suffix(".part")
         urllib.request.urlretrieve(URL, part)
         part.replace(ZIP)                             # a failed download never clobbers good data
     with zipfile.ZipFile(ZIP) as z:
-        matches = [parse(json.loads(z.read(n))) for n in z.namelist() if n.endswith(".json")]
-    return sorted(matches, key=lambda m: (m["date"], m["order"]))
+        for name in z.namelist():
+            if name.endswith(".json"):
+                yield json.loads(z.read(name))
+
+
+def by_date(m):
+    return m["date"], m["order"]
+
+
+def load(refresh=False):
+    return sorted((parse(raw) for raw in raw_matches(refresh)), key=by_date)

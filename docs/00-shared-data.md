@@ -106,10 +106,12 @@ Each match has two result fields:
 The download goes to a temporary file first and is renamed only once complete. If your internet drops halfway, the old good file is still there.
 
 ```python
-    return sorted(matches, key=lambda m: (m["date"], m["order"]))
+    return sorted((parse(raw) for raw in raw_matches(refresh)), key=by_date)
 ```
 
-Oldest match first. Both projects depend on this order, because they must learn only from the past.
+`raw_matches` opens the zip and hands over one untouched match at a time. `parse` cleans each one, and `sorted` puts the oldest first. Every project depends on this order, because it must learn only from the past.
+
+Project 3 needs details that `parse` throws away, such as who took each catch. It calls `raw_matches` itself instead of making `parse` do everything.
 
 ## How we know it is right
 
